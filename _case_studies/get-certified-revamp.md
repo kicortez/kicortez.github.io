@@ -87,29 +87,173 @@ I used the 2014 build as a user would and listed what was wrong. The list starte
 - **Built solo, with an AI pair.** I set the architecture, the conventions and the product decisions, and Claude Code implemented them in small phases that I reviewed before each commit. More on how that worked [below](#working-with-ai).
 - **Not rebuilt:** the static "What's New", "About Us" and "Contact Us" screens. Contact details are now part of the booking request, where the center actually needs them.
 
-## The revamp
+## What changed for users
 
-I'm rebuilding the app in SwiftUI instead of patching the old Objective-C project. The plan comes straight from the findings: every change below fixes something on that list.
+Each change answers one of the findings.
 
-### 1. A new app icon
+### 1. Tabs and a back stack
 
-The old icon was clipped incorrectly by the system. The new one is designed for the current iOS icon grid and mask, so it sits correctly on the Home Screen and adapts to the system's light, dark, and tinted appearances.
+The app has three tabs: Home, Courses and Book. Each tab has its own `NavigationStack`. Tapping a course pushes its details, and the back button or a swipe returns you one step. Each tab keeps its place when you switch away and back. There's no "Home" link anywhere, because the tab bar does that job.
 
-### 2. A real launch screen, edge to edge
+### 2. A catalog you can search
 
-The app still opened on the default launch screen from the base project, and it didn't fill the display. I'm replacing it with a branded launch screen and making the app full screen, edge to edge, with content laid out within the safe areas.
+Courses is a grid of all 28 courses, each with its own icon, and a search field that filters by name. A course's detail screen shows its category, hours and description, with a single "Add to training" button. That button replaces the switch that every course had in 2014. Home's "Popular" and "New" rows open the same detail screen.
 
-### 3. Conventional navigation
+### 3. One flow from "I want this" to "the center knows"
 
-Getting around depended on a Home button, which isn't how iOS apps work. The revamp uses standard push navigation throughout: you drill into a screen, and the back button or a swipe takes you back to where you came from.
+The training list and the inquiry form are now one flow. Courses you add appear in the Book tab under a summary of trainings, days and hours. The summary keeps the 2014 footer's rule of 8 hours to a training day. You swipe to remove a course. "Submit Request" opens a sheet with the selected trainings and their total, your contact details, a preferred start date and notes, and it returns a reference number. The request now says what you want, who you are and when you'd like to start, so nobody has to call you back just to ask.
 
-### 4. Reworking the key screens
+### 4. The general fixes
 
-This is the biggest part of the work:
+The app runs full screen, edge to edge, with content inside the safe areas. The icon is built in Icon Composer for the current system mask, and the launch screen uses the brand color and logo. Text scales with Dynamic Type. Body text wraps instead of truncating, and grid cards cap course names at two lines so the grid stays even, with the full name one tap away (see [Accessibility](#accessibility)). Loading and error states are standard system views (`ProgressView`, `ContentUnavailableView`), so they're centered by construction.
 
-- **Home**: a proper starting point for the app.
-- **Search**: find a course directly instead of browsing for it.
-- **Catalog listing**: a modern list that replaces the dated catalog browsing.
-- **The small things**: no more truncated text, a centered loading indicator, no awkward switch and footer, and consistent alignment and spacing across every screen.
+{% include shots.html items=page.after_shots %}
 
-## Results
+## Architecture
+
+Every feature folder (`Home/`, `Courses/`, `Book/`) is layered the same way:
+
+```
+View  ──▶  Controller (@Observable)  ──▶  Service protocol  ──▶  implementation
+                                                                  (bundled JSON, local file, mock)
+```
+
+- **Views** own their controllers as `@State` and hold no data logic.
+- **Controllers** are `@Observable`. Each one gets its service through `init`, behind a protocol, and exposes what the screen needs as state.
+- **Services** are the only code that touches data. Each one is the single place where a real backend would replace today's stand-in.
+- **Shared state** is kept to one object. Courses writes to the training list and Book reads it, so a single `TrainingListController` is owned by the `App` and injected with `.environment(_:)`. Nothing else crosses features.
+- **Concurrency:** the target sets `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`. UI-facing types are main-actor by default, without `@MainActor` spread through the code, and anything that has to leave the main actor must be marked `nonisolated` explicitly.
+
+The training list's protocol shows the seam. It offers only the operations a backend would, and every one returns the whole list with its totals:
+
+```swift
+protocol TrainingListServiceProtocol {
+  func fetch() async throws -> TrainingList
+  func add(_ item: TrainingListItem) async throws -> TrainingList
+  func remove(ids: Set<TrainingListItem.ID>) async throws -> TrainingList
+}
+```
+
+## Key decisions and tradeoffs
+
+Every decision with a credible alternative is written down in the repo as a [decision record][log], with the options I considered, what I chose and what it costs. Here are the ones that shaped the app. The three I reversed are the most useful, so they're here too.
+
+<div class="decision" markdown="1">
+
+### 1. Rebuild in SwiftUI, with iOS 18 as the minimum
+
+**Chose:** a new SwiftUI app targeting iOS 18 ([0001][0001]).
+
+**Why:** with no source, a "port" would have meant recreating screens the review had already marked for redesign. The app is small and has little custom UI, so SwiftUI's defaults (tabs, push navigation, search, sheets) cover nearly all of it, and it's what I work in every day. iOS 18 is the current version minus two, and the lowest with the `Tab` API. iOS 17 would have reached one more year of devices, but at the cost of the older `.tabItem` API. UIKit would have given me layout control that an app this size doesn't need.
+
+**Cost:** there's no code lineage, so this page can't show diffs. Devices that can't run iOS 18 keep the 2014 build. I'll revisit the minimum when the app needs a newer API, or when iOS 18 falls more than two versions behind.
+
+</div>
+
+<div class="decision" markdown="1">
+
+### 2. A protocol in front of every data source, even static JSON
+
+**Chose:** the same View → Controller → service protocol → implementation layering for every feature, including Home's bundled JSON, which gets one service per section ([0002][0002]). The services also own the business rules. In the training list, that's no duplicates, removal by ID, and the summary totals ([0004][0004], [0009][0009]).
+
+**Why:** one pattern applied everywhere is simpler than deciding case by case which data source deserves a seam. The protocol is where a backend plugs in, and it's also what the tests fake. The rules a server would enforce live where the server call would be, so they'd move out of the app along with it. Moving the summary into the service also removed a real bug risk: the Book tab and the Submit Request sheet each calculated their own totals, and they could disagree.
+
+**Cost:** more types than a JSON-only app strictly needs, especially in Home. Every change to the list is a full read-modify-write of a file, which is fine for a handful of courses and wouldn't be for hundreds.
+
+</div>
+
+<div class="decision" markdown="1">
+
+### 3. I reversed how the training list is saved
+
+**Started with:** saving full `Course` values in the training list ([0003][0003]). `Course` was already `Codable`, so saving was a single encode call, and the list rendered without loading the catalog first.
+
+**Review found:** the save format *was* the catalog model. Adding or renaming a required field on `Course` would make every saved list fail to decode, so a user's list would be lost, not just out of date. And Book reads only five of the fields it was saving. I hadn't considered the schema coupling when I made the first call.
+
+**Chose instead:** a small snapshot type owned by Book, holding only what Book displays ([0008][0008]):
+
+```swift
+struct TrainingListItem: Codable, Identifiable, Hashable {
+  let id: Course.ID
+  let name: String
+  let subtitle: String?
+  let category: String
+  let hours: Int
+}
+```
+
+I didn't switch to storing IDs only. That would make the list depend on the catalog loading, and a course removed from the catalog would silently drop out of someone's list.
+
+**Cost:** the displayed fields can go stale, so a backend should validate the IDs it receives. Lists saved in the old format don't decode. That was acceptable only because the rebuild hadn't shipped, and it's the kind of thing I'd never accept after release.
+
+</div>
+
+<div class="decision" markdown="1">
+
+### 4. I removed a safety net nobody asked for, in two steps
+
+**Started with:** a confirmation dialog for every deletion ([0006][0006]), because a swipe is easy to trigger by accident.
+
+**Review found:** the confirmation was a UX default ("deletions should be confirmed"), not a fix for a problem anyone had observed. In Edit mode it asked twice: once with the Delete button, and again in the dialog. And the catalog is small and searchable, so re-adding a course removed by mistake is cheap.
+
+**Then:** a "Remove" button on each row plus swipe, neither one confirmed ([0010][0010]). After building it, I could see that a red button on every row of a short list only duplicated the swipe.
+
+**Chose:** swipe-to-delete only ([0011][0011]). It's the platform convention for lists, and it's one way to do one thing.
+
+**Cost:** there's no undo, and removal is less discoverable for people who don't know about swipe. If that turns out to be a problem, the next step is a context menu, not a dialog. I rewrote one interaction twice, and the records are what made that cheap: once the reasoning was written down, it was easy to see it didn't hold up.
+
+</div>
+
+<div class="decision" markdown="1">
+
+### 5. Failure is a state, not a log line
+
+**Problem:** the first controllers caught errors and printed them. The Courses tab showed the same blank grid while loading as after a failure, with no way to retry. Tests could only check that an array was empty, which looks the same for "still loading", "failed" and "loaded an empty catalog".
+
+**Chose:** one generic state type, shared by every controller that loads data ([0012][0012], [0013][0013]):
+
+```swift
+enum LoadState<Value: Codable> {
+  case loading
+  case success(Value)
+  case error(String)
+}
+```
+
+Views switch on it to show a spinner, the content, or an error view with "Try Again". I rejected separate `isLoading` / `error` / value properties, because they allow combinations that make no sense, such as loading with an error. It started as an enum on one controller and became shared when Home needed the same thing. Home gets a state per section instead of one for the whole screen, so a failed section fails on its own and "Try Again" reloads only that section.
+
+The training list was harder, because it changes as well as loads ([0014][0014]). Every call goes through `.loading` to `.success` or `.error`, and the views that show the list keep the last successful value themselves, so a failed add doesn't blank the screen. A corrupt saved file throws on fetch, so the failure is visible, but the next add or remove starts a fresh list, so one bad file can't lock the user out of their list for good.
+
+**Cost:** views keep their own copy of the last good list, and `LoadState` only holds `Codable` values. The services add a simulated delay of about a second, so these states actually show up in use instead of only in theory.
+
+</div>
+
+<div class="decision" markdown="1">
+
+### 6. Test what runs on the device, and nothing else
+
+**Chose:** controllers are tested through their protocols with fakes, and the only service tested directly is the training list's, because its rules run on the device ([0007][0007]). Anything that writes to disk uses a temporary location.
+
+**Why:** the other services are stand-ins for backend calls. A test that reads the app's bundled JSON tests the data, not the code, and it breaks every time the content is edited. An early round of tests did exactly that, and I removed them.
+
+**Cost:** content mistakes, like a Home row that points at a course ID that doesn't exist, only show up at runtime as a missing card. When a real backend arrives, its contract belongs in contract tests against that backend.
+
+</div>
+
+Smaller calls are in the log too. One example is bundling the 28 course icons as vector assets instead of fetching them, because the catalog is bundled already and there's no server to host them ([0015][0015]).
+
+[log]: https://github.com/kicortez/GetCertified/tree/main/docs/decisions
+[0001]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0001-rebuild-instead-of-port.md
+[0002]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0002-protocol-seam-on-every-service.md
+[0003]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0003-store-course-snapshots.md
+[0004]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0004-cart-rules-in-service.md
+[0006]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0006-confirm-every-deletion.md
+[0007]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0007-test-controllers-and-on-device-logic.md
+[0008]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0008-store-slim-cart-snapshots.md
+[0009]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0009-summary-in-service.md
+[0010]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0010-remove-button-no-confirmation.md
+[0011]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0011-swipe-only-removal.md
+[0012]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0012-course-load-state-enum.md
+[0013]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0013-shared-load-state.md
+[0014]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0014-training-list-failures.md
+[0015]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0015-bundle-course-icons.md
