@@ -1,7 +1,7 @@
 ---
 title: Get Certified - Revamp
 summary: Modernizing and reimagining old app implementation
-hero: /assets/images/hero-nook.svg
+hero: /assets/images/get-certified/hero.png
 platforms: [iOS]
 stack: [SwiftUI, UI/UX]
 order: 5
@@ -9,20 +9,12 @@ featured: false
 before_shots:
   - src: /assets/images/get-certified/before/app-icon.png
     caption: App icon not clipped correctly
-  - src: /assets/images/get-certified/before/launch-screen.png
-    caption: Default launch screen from the base project
   - src: /assets/images/get-certified/before/not-full-screen.png
     caption: Not full screen
   - src: /assets/images/get-certified/before/home-button-navigation.png
     caption: Unconventional navigation with the Home button
   - src: /assets/images/get-certified/before/catalog-browsing.png
     caption: Dated browsing of a catalog
-  - src: /assets/images/get-certified/before/switch-footer.png
-    caption: Switch usage, inconvenient footer
-  - src: /assets/images/get-certified/before/text-truncation.png
-    caption: Text truncation
-  - src: /assets/images/get-certified/before/uncentered-loading.png
-    caption: Uncentered loading indicator
   - src: /assets/images/get-certified/before/inquiry-form.png
     caption: "Weird UX: sending an inquiry only asks for personal details"
 ---
