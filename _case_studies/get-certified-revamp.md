@@ -242,6 +242,62 @@ The training list was harder, because it changes as well as loads ([0014][0014])
 
 Smaller calls are in the log too. One example is bundling the 28 course icons as vector assets instead of fetching them, because the catalog is bundled already and there's no server to host them ([0015][0015]).
 
+## Accessibility
+
+I checked every screen at the default text size and at larger Dynamic Type sizes. Here are the two densest screens:
+
+{% include shots.html items=page.a11y_shots %}
+
+- **Every font is a text style** (`.headline`, `.subheadline` and so on), never a fixed point size, so all text scales with the user's setting.
+- **The detail screen reflows.** The title wraps, the description wraps in full, and the "Add to training" button grows with its label.
+- **The grid keeps two columns and caps course names at two lines,** so the cards stay aligned. That's a deliberate tradeoff, and the full name is always one tap away.
+- **Course icons are decorative,** so they're hidden from VoiceOver. The course name next to each one is already text, and reading the icon too would only add noise.
+- **Native components where possible:** the tab bar, search, swipe-to-delete, the form and the empty and error views all come with the system's accessibility behavior, which a custom control would have had to recreate.
+
+## Verification
+
+The suite has 36 tests in 7 suites, written with Swift Testing, and all of them pass. Controllers are tested through their protocols with small fakes: `Stub*Service` types that return a canned `Result`, and a `RecordingBookingService` that captures the request it was sent. Email validation uses parameterized tests over valid and invalid inputs.
+
+The training list service is the one service tested directly, because its rules run on the device. This test pins down the recovery behavior from decision 5:
+
+```swift
+@Test func unreadableFileFailsFetchAndIsReplacedOnAdd() async throws {
+  try FileManager.default.createDirectory(
+    at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+  try Data(#"[{"id":"old","unexpected":true}]"#.utf8).write(to: fileURL)
+
+  await #expect(throws: TrainingListService.ServiceError.unreadable) {
+    try await service.fetch()
+  }
+
+  _ = try await service.add(.fixture(id: "a"))
+  #expect(try await service.fetch().items.map(\.id) == ["a"])
+}
+```
+
+Some things are deliberately untested. Bundled content and the mock backend calls aren't tested, for the reasons in decision 6, and there are no UI tests yet. The suite runs locally; CI is next on the list.
+
+## Working with AI
+
+I built this with Claude Code, and I'd rather be specific about the split than vague. I owned the architecture, the conventions and every product decision, and I reviewed every change before committing it. The AI wrote most of the implementation and the first drafts of the docs. What made that work was making its output easy to review:
+
+- **Scoped context.** A root [`CLAUDE.md`](https://github.com/kicortez/GetCertified/blob/main/CLAUDE.md) holds the project-wide rules: actor isolation, the project file format, conventions. Each feature folder has its own `CLAUDE.md` with that feature's layering and invariants, so the AI works with the rules for the code it's touching and not much else.
+- **Phases that end in a commit.** Each phase was sized to one reviewable commit and stopped for me before the next one began. The [commit history](https://github.com/kicortez/GetCertified/commits/main) reads that way.
+- **Decision records as the review surface.** Reasoning is hard to review when it's spread across a chat and a diff, and easy when it's one page with options, a choice and a cost. The first seven records were drafted after the fact from the code and the history, and I went through them one by one. Several gave reasons I'd never had. One was a confident rationale for putting the Book summary at the top, which was really a judgment call, and [the record now says so](https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0005-book-summary-at-top.md). Reviewing them is also what surfaced the schema problem in decision 3 and the delete confirmation in decision 4. Both reversals came out of that review.
+
+Concrete corrections I made along the way:
+
+- **Tests:** an early batch asserted on the app's bundled JSON. They passed, and they tested nothing about the code, so I removed them and wrote the testing rule down (decision 6).
+- **Naming:** the AI called the user's list a "cart". It's a training list. That's the center's word, and the 2014 app's own label, so it's now the name in the code too (`TrainingListService`, `TrainingListController`).
+
+## What's next
+
+- **A real backend.** Each service is the swap point. The training list would move its rules and totals to the server, and the backend's contract belongs in contract tests there. The server should also validate the IDs in saved snapshots, since those can go stale.
+- **CI:** a GitHub Actions workflow that runs the suite on every push.
+- **Course details from the Book tab.** The training list stores a slim snapshot, so opening a course from Book needs a lookup or a fetch by ID. That gets its own decision record when it's built.
+- **Training list file I/O off the main actor** if lists ever grow past a handful of items.
+- **Home at accessibility text sizes.** Home's horizontal course cards have a fixed size, and they're the next screen to check at the largest sizes.
+
 [log]: https://github.com/kicortez/GetCertified/tree/main/docs/decisions
 [0001]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0001-rebuild-instead-of-port.md
 [0002]: https://github.com/kicortez/GetCertified/blob/main/docs/decisions/0002-protocol-seam-on-every-service.md
