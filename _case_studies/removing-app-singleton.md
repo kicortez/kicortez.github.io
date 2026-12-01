@@ -13,15 +13,15 @@ featured: false
 
 <p class="muted"><em>Part 2 of 2. This builds on <a href="/case-studies/navigation-stack-migration/">Moving a retail app to NavigationStack</a>, whose destination wrappers became the place dependencies are injected from.</em></p>
 
-**TL;DR.** The app had a global `AppContext.shared` that every layer reached into for its cart, lists, rewards and networking. Removing it looked like routine cleanup. It turned out the "singleton" was a placeholder created at launch and replaced once remote config loaded, so anything that read it too early had been holding a second, orphaned copy of app state. I moved the codebase to explicit dependencies in ten small PRs, instrumented the remaining reads in production before deciding what to do with them, and shipped, reverted and re-shipped the one change that got the initialization order wrong. It ends at three call sites I left in on purpose.
+**TL;DR.** The app had a global `AppContext.shared` that every layer reached into for its cart, lists, rewards and networking. Removing it looked like routine cleanup. But the "singleton" was a placeholder created at launch and replaced once remote config loaded, so anything that read it too early was holding a second, orphaned copy of app state. I moved the codebase to explicit dependencies in ten small PRs and logged the remaining reads in production before deciding what to do with them. One change got the initialization order wrong, so I shipped it, reverted it and shipped it again. Three call sites are left, on purpose.
 
-*Code on this page is rewritten from the production source: names are simplified and business details removed. The structure and the decisions are real.*
+*Code on this page is rewritten from the production source, with names simplified and business details removed. The structure and decisions are real.*
 
 ## Context
 
-After the [NavigationStack migration](/case-studies/navigation-stack-migration/), every screen was built inside a small destination wrapper that received an `AppContext` from the environment. That gave the app a composition root for the first time, a single place where a screen gets its dependencies. But most of the code below that point ignored it and read `AppContext.shared` directly, in views, controllers, managers, networking, logging and analytics.
+After the [NavigationStack migration](/case-studies/navigation-stack-migration/), every screen was built inside a small destination wrapper that received an `AppContext` from the environment. For the first time, each screen had one place where it got its dependencies. But most of the code below that point still read `AppContext.shared` directly: views, controllers, managers, networking, logging and analytics.
 
-The stated goal was testability (you can't substitute a mock for something a view fetches from a global) and groundwork for Swift 6 strict concurrency, which rejects unprotected global mutable state. The project builds in Swift 5 mode with several Swift 6 upcoming features already on, so the global was one of the things standing between it and the switch.
+The goals were testability (you can't swap in a mock for something a view reads from a global) and getting ready for Swift 6 strict concurrency, which rejects unprotected global mutable state. The project builds in Swift 5 mode with several upcoming Swift 6 features turned on, and the global was one of the things blocking the switch.
 
 ## The problem: the singleton wasn't single
 
@@ -41,7 +41,7 @@ final class AppContext: ObservableObject {
 }
 ```
 
-`reset` replaces the instance. Code that reads `AppContext.shared` *at the time of use* is fine. Code that reads it *once and keeps the result* is not, and Swift makes that easy to do by accident:
+`reset` replaces the instance. Code that reads `AppContext.shared` each time it needs it is fine. Code that reads it once and keeps the result isn't, and Swift makes that easy to do by accident:
 
 ```swift
 struct RecommendationsGrid: View {
@@ -51,14 +51,14 @@ struct RecommendationsGrid: View {
 }
 ```
 
-A default argument that reads a global hides two things from the caller: that a dependency exists at all, and *which instance* they'll get. Anything that captured the placeholder kept working against a cart, a lists controller and a rewards controller that the rest of the app never looked at. Nothing crashed. State just quietly went nowhere.
+A default argument that reads a global hides two things from the caller: that the dependency exists, and which instance they'll get. Anything that captured the placeholder kept updating a cart, lists and rewards that the rest of the app never looked at. Nothing crashed, and the changes were silently lost.
 
 ## Constraints
 
 1. **Feature work didn't stop.** Two-week releases kept going, so every step had to be mergeable on its own, without a long-lived branch.
-2. **Reviewable diffs.** The change touched 57 files, so each PR covered one layer to keep it readable.
-3. **Some things really are app-lifetime.** Deep-link routing, push-notification handling and the login service exist before any screen does and are reached from the app delegate and system callbacks. They can't receive dependencies through a view's initializer.
-4. **The launch order was fixed.** Remote config has to load before the real context can be built, and that wasn't up for redesign.
+2. **Reviewable diffs.** The change touched 57 files, so each PR covered one layer.
+3. **Some objects live as long as the app.** Deep-link routing, push notification handling and the login service exist before any screen and are called from the app delegate and system callbacks, so they can't get dependencies through a view's initializer.
+4. **The launch order was fixed.** Remote config has to load before the real context can be built, and changing that was out of scope.
 
 ## The approach: outside in, one layer per PR
 
@@ -75,7 +75,7 @@ A default argument that reads a global hides two things from the caller: that a 
 | 9 | Login and push notifications, properly | `configure(appContext:)` with a regression test |
 | 10 | App extensions | 45 files |
 
-Starting at the views meant each PR pushed the boundary one layer further from the UI. By the time I reached the managers, every caller above them was already passing dependencies explicitly, so a manager's new initializer parameter had somewhere to come from.
+Starting at the views meant each PR moved one layer further from the UI. By the time I reached the managers, every caller above them already passed dependencies explicitly, so a manager's new initializer parameter had something to receive.
 
 ## Key decisions and tradeoffs
 
@@ -83,11 +83,11 @@ Starting at the views meant each PR pushed the boundary one layer further from t
 
 ### 1. Measure the remaining reads before removing them
 
-**Problem:** after the first five PRs, the obvious call sites were gone, and the rest were in code that runs at launch, from system callbacks, or on paths QA rarely hits. I couldn't tell by reading which ones ever saw the placeholder in practice.
+**Problem:** after the first five PRs, the obvious call sites were gone. The rest ran at launch, from system callbacks, or on paths QA rarely hits, and I couldn't tell from the code which ones ever got the placeholder.
 
-**Chose:** make the accessor tell me. The backing store keeps the placeholder, the configured instance is marked, and any read that gets the placeholder is logged to production monitoring once per call site:
+**Chose:** have the accessor tell me. The configured instance is marked, and any read that gets the placeholder is logged to production monitoring once per call site:
 
-<p class="code-label after">After: the global reports its own misuse</p>
+<p class="code-label after">After: the global logs reads of the placeholder</p>
 
 ```swift
 private static nonisolated(unsafe) var _shared = AppContext.make(loadData: false)
@@ -114,9 +114,9 @@ private static func logUnconfiguredAccess() {
 }
 ```
 
-**Why:** it turned "remove every reference" into a ranked list. Call sites that never fired could wait. The ones that did went to the top. It also caught anything new that reintroduced the pattern.
+**Why:** it turned "remove every reference" into a ranked list. Call sites that never logged could wait, and the ones that did went first. It also catches new code that brings the problem back.
 
-**Cost:** a lock and a stack walk on the hot path for unconfigured reads only (configured reads pay one `Bool` check), plus `nonisolated(unsafe)` on the backing store, which is an honest label for what it is. I kept the cost low by deduplicating on raw return addresses and only symbolicating new ones.
+**Cost:** unconfigured reads take a lock and a stack walk (configured reads only check a `Bool`), and the backing store is marked `nonisolated(unsafe)`, which is accurate. Deduplicating on raw return addresses and only symbolicating new ones keeps the cost low.
 
 </div>
 
@@ -124,7 +124,7 @@ private static func logUnconfiguredAccess() {
 
 ### 2. Required dependencies, not optional ones
 
-**Regression:** the heart (favorite) button disappeared from recommendation grids and dynamic-content rows. In the middle of the migration, several views had taken lists as an optional:
+**Regression:** the heart (favorite) button disappeared from recommendation grids and dynamic content rows. Partway through the migration, several views took the lists controller as an optional:
 
 <p class="code-label before">Before: the compiler can't tell you a caller forgot</p>
 
@@ -143,7 +143,7 @@ struct RecommendationsGrid: View {
 }
 ```
 
-Every call site that didn't pass it still compiled, and the button just never rendered. Nothing crashed and nothing was logged.
+Call sites that didn't pass it still compiled, and the button just didn't show. Nothing crashed or logged.
 
 **Chose:** dependencies are non-optional with no default. The destination wrapper supplies them, and every intermediate view passes them on:
 
@@ -160,15 +160,15 @@ struct RecommendationsGrid: View {
 RecommendationsGrid(controller: controller, listsController: appContext.listsController)
 ```
 
-**Cost:** more parameters on intermediate views that only pass things along. I accepted that. A long initializer is visible in review, while a missing button only shows up when someone happens to look.
+**Cost:** more parameters on views that only pass them along. I was fine with that, because a long initializer shows up in review and a missing button only shows up if someone notices.
 
 </div>
 
 <div class="decision" markdown="1">
 
-### 3. Late binding for things that outlive the view tree
+### 3. A `configure` step for objects created before any screen
 
-**Problem:** the deep-link manager is a static type, and the login service is an `actor` exposed as `static let shared`. Both exist before the configured context does. Constructor injection doesn't work when you don't control the constructor's timing.
+**Problem:** the deep-link manager is a static type, and the login service is an `actor` exposed as `static let shared`. Both exist before the configured context does, and I don't control when they're created, so initializer injection doesn't work.
 
 **Chose:** an explicit `configure(appContext:)` step, called once from launch right after the context is built, with a guard at every use:
 
@@ -197,9 +197,9 @@ private static func requireAppContext(caller: String = #function) -> AppContext?
 }
 ```
 
-**Why:** it makes the order explicit in one place, at launch, instead of leaving it to whenever a default argument happened to run. A missing dependency is an expected condition with a log entry rather than a silent placeholder.
+**Why:** the order is written out in one place at launch, instead of depending on when a default argument happened to run. A missing dependency gets logged instead of silently falling back to the placeholder.
 
-**Cost:** it's still temporal coupling: these types are valid only after a call that the compiler doesn't enforce. The guard and the debug assert are compensating controls, not a fix. See *What I'd do differently*.
+**Cost:** these types only work after a call the compiler doesn't enforce. The guard and debug assert reduce the risk but don't remove it (see *What I'd do differently*).
 
 </div>
 
@@ -207,19 +207,17 @@ private static func requireAppContext(caller: String = #function) -> AppContext?
 
 ### 4. Leave the last three reads on purpose
 
-**Chose:** stop at three real call sites, in the scene delegate and a UIKit navigation-bar protocol extension, rather than chasing zero.
+**Chose:** stop at three call sites, in the scene delegate and a UIKit navigation bar protocol extension.
 
-**Why:** both are UIKit entry points with no initializer I own and no view above them to inject from. Removing them meant either another `configure` step for a protocol extension or restructuring scene setup. Both were bigger and riskier than the problem. The instrumentation from decision 1 covers them, so if either ever reads the placeholder in production, it shows up in monitoring.
+**Why:** both are UIKit entry points with no initializer I own and no view above them to inject from. Removing them meant another `configure` step for a protocol extension or restructuring scene setup, and both were riskier than the problem. The logging from decision 1 covers them, so if either reads the placeholder in production, it shows up in monitoring.
 
-**Cost:** the global still exists, so the Swift 6 blocker isn't fully gone. I chose to document that and keep it visible rather than claim the job was finished.
+**Cost:** the global still exists, so it still blocks Swift 6. I documented that instead of calling the job finished.
 
 </div>
 
 ## The revert
 
-This is the part I'd want a reviewer to read.
-
-In PR 5, I gave the login service proper initializer injection, the same pattern that had worked for 40 files of views:
+In PR 5, I gave the login service initializer injection, the same pattern that had worked for 40 files of views:
 
 <p class="code-label before">Shipped, then reverted</p>
 
@@ -244,12 +242,12 @@ actor LoginService {
 }
 ```
 
-It looks right. But `static let shared` is created lazily on first access, and first access can come before `reset`. When it did, the default arguments captured the placeholder's controllers. Logout then cleared a cart, a list and a rewards profile that no screen was showing, and the user's real ones stayed on screen after sign-out.
+It looks right. But `static let shared` is created on first access, and that can happen before `reset`. When it did, the default arguments captured the placeholder's controllers. Logout then cleared a cart, lists and rewards profile that no screen showed, and the user's real ones stayed on screen after signing out.
 
 **What I did, in order:**
 
-1. **Reverted first** (PR 6), back to reading the global at the time of use. That was ugly but correct, and it put a login and logout path that touches user data back into a known-good state before I tried anything clever.
-2. **Added the instrumentation** (decision 1) so I could see which other call sites had the same exposure in production, instead of guessing.
+1. **Reverted** (PR 6), back to reading the global each time. It was ugly but correct, and it got login and logout, which touch user data, back to a known good state first.
+2. **Added the logging** (decision 1) to see which other call sites had the same problem in production.
 3. **Re-shipped with late binding** (PR 9):
 
 <p class="code-label after">Shipped properly</p>
@@ -296,21 +294,21 @@ func testLogoutClearsCartListsAndRewards() async throws {
 }
 ```
 
-The lesson I took from it: **a default argument on a lazily created shared object is an initialization-order bug waiting to happen.** It's the same mechanism as the favorites regression, appearing somewhere far more dangerous. Both times the fix was the same: make the dependency impossible to receive implicitly.
+What I took from it: a default argument on a lazily created shared object will eventually capture the wrong instance. The favorites regression had the same cause in a less dangerous place. Both fixes were the same: make it impossible to get the dependency implicitly.
 
 ## Results
 
-- **Three call sites left, on purpose** (decision 4), each covered by the production logging. Everything else takes its dependencies explicitly.
-- **The original bug class is detectable.** Any read of the placeholder is reported from production, deduplicated per call site, and stale references held by long-lived services trip an assert in debug builds.
-- **Screens can be tested with mocks.** Views and controllers take their dependencies through `init`, so tests pass mocks (new ones for lists and coupon wallet) instead of mutating global state. About 48 test files were updated to construct their subjects explicitly.
-- **A duplicate cart refresh** in the add-rewards-membership flow was found and fixed along the way.
-- **Closer to Swift 6.** The global mutable state that strict concurrency would reject is down to one clearly labelled `nonisolated(unsafe)` store and three known readers. That's groundwork for the switch, not the switch itself.
+- Three call sites are left on purpose (decision 4), all covered by production logging. Everything else gets its dependencies explicitly.
+- Reads of the placeholder are reported from production once per call site, and long-lived services holding a stale context trip an assert in debug builds.
+- Views and controllers take their dependencies through `init`, so tests pass mocks (new ones for lists and coupon wallet) instead of changing global state. About 48 test files now build their subjects explicitly.
+- I found and fixed a duplicate cart refresh in the add-rewards-membership flow along the way.
+- The global state that Swift 6 strict concurrency would reject is down to one `nonisolated(unsafe)` store and three known readers. The project isn't on Swift 6 yet, but it's much closer.
 
 ## What I'd do differently
 
-- **Instrument first, not in week five.** The logging in decision 1 would have flagged the login service's exposure before I wrote the version that had to be reverted. On the next migration like this, the measurement goes in the first PR.
-- **Replace `configure` with real injection for app-lifetime services.** `static let shared` plus `configure(appContext:)` is safer than a default argument, but it's still a two-step initialization the compiler can't check. The next step is creating these services in the app's launch path and passing them down, so "not configured yet" stops being a possible state.
-- **Make the deep-link manager an instance.** It's still a static type with a stored context. As an injected instance, URL routing could be tested end to end without global setup or `resetForTesting()`.
-- **Then turn on Swift 6 mode.** With the global down to one store and three readers, strict concurrency checking is the forcing function that would finish the job.
+- **Add the logging first, not in week five.** It would have flagged the login service before I wrote the version I had to revert. Next time, it goes in the first PR.
+- **Replace `configure` with real injection for services that live as long as the app.** `static let shared` plus `configure(appContext:)` is safer than a default argument, but it's still two-step setup the compiler can't check. The next step is creating these services at launch and passing them down, so "not configured yet" can't happen.
+- **Make the deep-link manager an instance.** It's still a static type with a stored context. An injected instance would let URL routing be tested end to end without global setup or `resetForTesting()`.
+- **Then turn on Swift 6 mode.** With one store and three readers left, strict concurrency checking would force the rest of the cleanup.
 
 <p class="muted"><em>Thanks to QA and to my teammates for reviewing ten PRs of initializer changes while shipping their own work.</em></p>
