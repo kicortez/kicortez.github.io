@@ -4,7 +4,6 @@ summary: My first App Store app, from 2014, rebuilt from scratch in SwiftUI afte
 hero: /assets/images/get-certified/hero.png
 hero_alt: "Left: two screens from the 2014 app, a category menu and an inquiry form that asks only for a name and phone number. Right: two screens from the rebuild, a course grid and a Book tab with a training summary and a Submit Request button."
 role: Personal project · Design, architecture and build
-timeline: 2014 original · rebuilt November 2026
 platforms: [iOS 18+]
 stack: [SwiftUI, Observation, Swift Concurrency, Swift Testing, Claude Code]
 order: 5
@@ -57,19 +56,19 @@ a11y_shots:
 - tests cover the logic that actually runs on the device
 - every significant choice is written down as a decision record, with the alternatives and the cost
 
-There are 15 records. I later reversed three of them after review showed they were wrong. The code and the [decision log](https://github.com/kicortez/GetCertified/tree/main/docs/decisions) are [public on GitHub](https://github.com/kicortez/GetCertified).
+I reversed three of those decisions after review showed they were wrong. The code and the [decision log](https://github.com/kicortez/GetCertified/tree/main/docs/decisions) are [public on GitHub](https://github.com/kicortez/GetCertified).
 
 ## Context
 
 Get Certified was the first app I built. It's Power Mac Center's app for its Apple Authorized Training Center (AATC): you could read about the center, browse courses by category, add courses to a training list, and send an inquiry. I wrote it in 2014 with the usual stack of the time (Objective-C, UIKit, storyboards and XIBs). It was never updated after launch, and it's still on the App Store.
 
-I was proud of it then. Now it's a little embarrassing. This case study looks at what aged badly and rebuilds it to the standard I'd hold a client app to today.
+I was proud of it then. This case study looks at what aged badly and rebuilds it to the standard I'd hold a client app to today.
 
 The original source is lost. I had no code, no data model and no API docs, only the App Store build running on a current iPhone, so every "before" on this page is a screenshot or a description of behavior.
 
 ## Findings
 
-I used the 2014 build as a user would and listed what was wrong. The nine items came down to four problems:
+I used the 2014 build as a user would and listed what was wrong. The issues came down to four problems:
 
 {% include shots.html items=page.before_shots %}
 
@@ -224,7 +223,7 @@ Views switch on it to show a spinner, the content, or an error with "Try Again".
 
 The training list was harder because it changes as well as loads ([0014][0014]). Every call goes from `.loading` to `.success` or `.error`, and the views keep the last good list themselves, so a failed add doesn't blank the screen. A corrupt saved file throws on fetch so the user sees the error, but the next add or remove starts a fresh list, so one bad file can't lock them out for good.
 
-**Cost:** views keep their own copy of the last good list, and `LoadState` only holds `Codable` values. The services add a fake delay of about a second so you can actually see these states while using the app.
+**Cost:** views keep their own copy of the last good list, and `LoadState` only holds `Codable` values. The course, training list and booking services add a fake delay of about a second so you can actually see these states while using the app.
 
 </div>
 
@@ -256,7 +255,7 @@ I checked every screen at the default text size and at larger Dynamic Type sizes
 
 ## Verification
 
-There are 36 tests in 7 suites, written with Swift Testing, and they all pass. Controllers are tested through their protocols with small fakes: `Stub*Service` types that return a canned `Result`, and a `RecordingBookingService` that captures the request it was sent. Email validation uses parameterized tests over valid and invalid inputs.
+The tests are written with Swift Testing and all pass. Controllers are tested through their protocols with small fakes: `Stub*Service` types that return a canned `Result`, and a `RecordingBookingService` that captures the request it was sent. Email validation uses parameterized tests over valid and invalid inputs.
 
 The training list service is the only one tested directly, because its rules run on the device. This test covers the recovery behavior from decision 5:
 
@@ -288,7 +287,7 @@ I built this with Claude Code. I owned the architecture, conventions and product
 Two other corrections:
 
 - **Tests:** an early batch checked the app's bundled JSON. They passed but tested none of the code, so I removed them and wrote down the testing rule (decision 6).
-- **Naming:** the AI called the user's list a "cart". The center and the 2014 app call it a training list, so that's the name in the code too (`TrainingListService`, `TrainingListController`).
+- **Naming:** the AI called the user's list a "cart". The center and the 2014 app call it a training list, so that's the name in the code too (`TrainingListService`, `TrainingListController`). A few early decision records still use the old term.
 
 ## What's next
 

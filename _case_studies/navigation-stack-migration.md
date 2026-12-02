@@ -4,7 +4,6 @@ summary: Replacing a UIKit navigation layer that pushed view controllers onto wh
 hero: /assets/images/navigation-refactor/hero.svg
 hero_alt: "Architecture diagram: entry points call router.push(route, on: tab); AppRouter keeps a NavigationPath per tab; TabNavigationStack resolves each route through RouteResolver into a destination wrapper that injects dependencies into the screen."
 role: Senior iOS Developer · RipeConcepts, Inc. · Architecture owner
-timeline: 11 weeks · 2026
 platforms: [iOS 17+]
 stack: [SwiftUI, NavigationStack, UIKit interop, Dependency injection, XCTest]
 order: 2
@@ -13,14 +12,7 @@ featured: true
 
 <p class="muted"><em>Part 1 of 2. Continued in <a href="/case-studies/removing-app-singleton/">Removing a singleton that wasn't one</a>, which uses the destination wrappers below to remove a global singleton.</em></p>
 
-<div class="stats">
-  <div><strong>36</strong><span>typed routes replace ad-hoc pushes</span></div>
-  <div><strong>39 → 8</strong><span>direct UIKit push call sites</span></div>
-  <div><strong>13 → 0</strong><span>deprecated <code>NavigationView</code>s</span></div>
-  <div><strong>44</strong><span>router unit tests</span></div>
-</div>
-
-**TL;DR.** I designed and led the move of a large multi-brand shopping app from UIKit's `UINavigationController` to SwiftUI's `NavigationStack`. It's built on a typed `Route` enum, one `NavigationPath` per tab owned by a single `AppRouter`, and a resolver layer that later made it possible to remove a global singleton. I wrote the base architecture and 96 of the 131 commits on the migration branch, and teammates moved their feature areas onto it in parallel. It shipped in a normal release, and users saw no change in how they move through the app, which was the goal.
+**TL;DR.** I designed and led the move of a large multi-brand shopping app from UIKit's `UINavigationController` to SwiftUI's `NavigationStack`. It's built on a typed `Route` enum, one `NavigationPath` per tab owned by a single `AppRouter`, and a resolver layer that later made it possible to remove a global singleton. I wrote the base architecture, and teammates moved their feature areas onto it in parallel on the same branch. It shipped in a normal release, and users saw no change in how they move through the app, which was the goal.
 
 *Code on this page is rewritten from the production source, with names simplified and business details removed. The structure and decisions are real.*
 
@@ -37,7 +29,7 @@ Navigation had no model. "Go to X" meant: find whatever UIKit thinks is on top, 
 <p class="code-label before">Before: navigating meant guessing at the view hierarchy</p>
 
 ```swift
-// DeepLinkManager: one of 39 call sites that pushed UIKit controllers directly
+// DeepLinkManager: one of many call sites that pushed UIKit controllers directly
 static func goToProductPage(id: String?, optionID: String? = nil) {
   guard let productID = id else { return }
 
@@ -69,15 +61,15 @@ private static func pushToViewController(_ vc: UIViewController, animated: Bool 
 The symptoms, in order of cost:
 
 - **You couldn't see what was on a stack.** The only way to know was to walk the view controller tree, so deep links had to cast their way through it. A cast to the wrong type meant the link silently did nothing.
-- **Building screens and navigating were mixed together.** About two dozen `UIViewController` extension helpers (`showHelp()`, `showOrderDetails()`, `showRewardsMembership()`, …) each built its own hosting controller and pulled dependencies from `AppContext.shared`. None could be unit-tested without a window.
-- **SwiftUI screens couldn't navigate natively.** A SwiftUI button had to reach out through `DeepLinkManager.tabBarTopViewController?.navigationController`. Thirteen screens still used the deprecated `NavigationView`.
-- **Everything depended on the singleton.** `AppContext.shared` appeared 122 times in production code, much of it because navigation had no other way to give a screen its dependencies.
+- **Building screens and navigating were mixed together.** A large set of `UIViewController` extension helpers (`showHelp()`, `showOrderDetails()`, `showRewardsMembership()`, …) each built its own hosting controller and pulled dependencies from `AppContext.shared`. None could be unit-tested without a window.
+- **SwiftUI screens couldn't navigate natively.** A SwiftUI button had to reach out through `DeepLinkManager.tabBarTopViewController?.navigationController`. Several screens still used the deprecated `NavigationView`.
+- **Everything depended on the singleton.** `AppContext.shared` was read throughout production code, much of it because navigation had no other way to give a screen its dependencies.
 
 ## Constraints
 
 These shaped the decisions more than the API did:
 
-1. **Releases every two weeks.** Feature teams kept merging to `master` the whole time, and the branch pulled in `master` more than 30 times. Freezing features for a rewrite wasn't an option.
+1. **Releases every two weeks.** Feature teams kept merging to `master` the whole time, and the branch kept merging `master` in. Freezing features for a rewrite wasn't an option.
 2. **The tab bar stays UIKit.** It's driven by remote config (tab order and content vary per brand), and rewriting it was out of scope.
 3. **Some screens stay UIKit for now.** Product detail, cart and package tracking are large hosting controllers with their own lifecycles. They had to be routable without being rewritten.
 4. **Deep links are the contract.** Push notifications, universal links, the search bar and marketing URLs all go through one deep-link manager, and every path in the URL routing table had to keep working.
@@ -100,7 +92,7 @@ enum Route: Hashable {
   case orderDetails(orderID: String, orderToken: String?)
   case cart(showCheckoutOnAppear: Bool = false)
   case inAppBrowser(url: URL, webViewType: WebViewType = .normal)
-  // …30 more
+  // …and the rest
 }
 ```
 
@@ -257,7 +249,7 @@ struct SearchDestination: View {
 }
 ```
 
-**Cost:** about 25 small boilerplate types. They turned out to be useful in a way I hadn't fully planned: each wrapper is the one place a screen gets its dependencies. That let me do [a follow-up](/case-studies/removing-app-singleton/) that removed `AppContext.shared` from feature code (122 → 3 reads) by passing dependencies down from the wrappers, without touching navigation again.
+**Cost:** a small wrapper type for every route that needs a controller. They turned out to be useful in a way I hadn't fully planned: each wrapper is the one place a screen gets its dependencies. That let me do [a follow-up](/case-studies/removing-app-singleton/) that removed `AppContext.shared` from feature code by passing dependencies down from the wrappers, without touching navigation again.
 
 </div>
 
@@ -275,13 +267,13 @@ struct SearchDestination: View {
 
 <div class="decision" markdown="1">
 
-### 5. I added a feature flag, then removed it three weeks in
+### 5. I added a feature flag, then removed it early
 
 **Started with:** a remote-config flag (`navigationUsesSwiftUI`) so the new stack could roll out per brand and roll back without a release.
 
-**Learned:** a tab is either a `UINavigationController` or a `NavigationStack`, never half of each. So the flag split tab setup and every push site into two code paths, and both had to keep working while `master` kept changing. Removing it deleted 572 lines in one commit.
+**Learned:** a tab is either a `UINavigationController` or a `NavigationStack`, never half of each. So the flag split tab setup and every push site into two code paths, and both had to keep working while `master` kept changing. Removing it deleted a whole layer of branching.
 
-**Chose instead:** a long-lived branch kept up to date with `master` (merged in 30+ times), teammates moving their own feature areas onto it in parallel, and the full per-brand UI regression run on branch builds before merge. Rolling back would have meant reverting a release. That's less safe, but I thought a migration stuck maintaining two paths might never finish.
+**Chose instead:** a long-lived branch kept continuously up to date with `master`, teammates moving their own feature areas onto it in parallel, and the full per-brand UI regression run on branch builds before merge. Rolling back would have meant reverting a release. That is the less safe option on paper, but a migration stuck maintaining two paths risked never finishing.
 
 </div>
 
@@ -329,11 +321,11 @@ Button("Create List")   { router.push(.createEditList(nil, title: "Create List")
 .onChange(of: listsController.lastCreatedList) { _, newList in handleListCreated(newList) }
 ```
 
-That deleted three hosting controllers from this tab. Across all tabs, the app went from 34 hosting controllers to 24, and the custom swipe-back `UINavigationController` subclass was deleted.
+That removed the hosting controllers this tab only needed for navigation, and across all tabs the custom swipe-back `UINavigationController` subclass is gone.
 
 ## Verification
 
-Navigation bugs are rarely crashes. Usually it's the wrong screen, a duplicate screen or no screen, and tests catch those better than code review does. The router has 44 unit tests covering tab isolation, completion timing, mirror/path sync, and pops that SwiftUI makes without going through the router:
+Navigation bugs are rarely crashes. Usually it's the wrong screen, a duplicate screen or no screen, and tests catch those better than code review does. The router's unit tests cover tab isolation, completion timing, mirror/path sync, and pops that SwiftUI makes without going through the router:
 
 ```swift
 // SwiftUI writes to the path binding on swipe-back and never calls pop().
@@ -356,16 +348,16 @@ On top of that, every PR on the branch ran the unit tests and per-brand smoke UI
 
 ## Results
 
-- Buttons, deep links, push notifications and the search bar all navigate with `router.push(route, on: tab)`. Direct UIKit pushes went from 39 to 8, and the rest are presentation edge cases.
+- Buttons, deep links, push notifications and the search bar all navigate with `router.push(route, on: tab)`. The few remaining direct UIKit pushes are presentation edge cases.
 - Deep links are readable and testable. The duplicate-screen check is pattern matching on values instead of casting view controllers.
-- No `NavigationView` is left (13 → 0), and the custom swipe-back navigation controller is gone.
-- The destination wrappers made the [`AppContext.shared` removal](/case-studies/removing-app-singleton/) (122 → 3) possible.
+- No deprecated `NavigationView` is left, and the custom swipe-back navigation controller is gone.
+- The destination wrappers made the [`AppContext.shared` removal](/case-studies/removing-app-singleton/) possible.
 - Teammates moved Home, Search, product page flows and Lists onto the new setup in parallel. After one walkthrough, the pattern (route case, wrapper, push) needed no more explanation.
 
 ## What I'd do differently
 
-- **Use `@Observable` instead of `ObservableObject`.** With iOS 17 as the minimum, an `@Observable` router would only update views that read the path that changed. That would fix the re-render problem directly instead of working around it with wrappers. I kept `ObservableObject` to match the rest of the codebase during the migration, and it's the first follow-up I'd do.
-- **Split `Route` by domain.** 36 cases in one enum is fine, but 80 won't be. Nested enums (`.account(.orders)`, `.lists(.detail(list))`) would keep each area's routes together and still be exhaustive.
+- **Use `@Observable` instead of `ObservableObject`.** With iOS 17 as the minimum, an `@Observable` router would only update views that read the path that changed. That would narrow which views re-render, though the wrappers would stay: they own controller lifetimes and are where dependencies are injected. I kept `ObservableObject` to match the rest of the codebase during the migration, and it's the first follow-up I'd do.
+- **Split `Route` by domain.** One flat enum is fine at this size, but it won't scale indefinitely. Nested enums (`.account(.orders)`, `.lists(.detail(list))`) would keep each area's routes together and still be exhaustive.
 - **Remove the last `NotificationCenter` hops.** A few flows, like re-opening "write a review" on a product page that's already open, still post notifications instead of using a route. They work, but they're the last untyped navigation in the app.
 - **Make the deep-link manager an instance.** It's still a static type configured with an `AppContext` at launch. An injected instance would let URL routing be tested end to end without global setup.
 

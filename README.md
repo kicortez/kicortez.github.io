@@ -36,7 +36,6 @@ title: My new study
 summary: One-line description shown on cards.
 hero: /assets/images/my-hero.png
 role: Lead iOS Engineer
-timeline: 3 months · 2025
 platforms: [iOS]
 stack: [SwiftUI, Swift Concurrency]
 order: 4          # position in lists and prev/next links
