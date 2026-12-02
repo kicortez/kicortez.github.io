@@ -6,7 +6,7 @@
 <div class="shots">
   {% for shot in include.items %}
   <figure class="shot">
-    <img src="{{ shot.src | relative_url }}" alt="{{ shot.alt | default: shot.caption }}" loading="lazy">
+    <img src="{{ shot.src | relative_url }}" alt="{{ shot.alt | default: shot.caption | escape }}" loading="lazy">
     <figcaption>{{ shot.caption }}</figcaption>
   </figure>
   {% endfor %}

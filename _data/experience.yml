@@ -13,19 +13,13 @@ roles:
     company: Finstro
     summary: "Built Apple Wallet in-app card provisioning with PassKit, and introduced SwiftUI and unit testing to a UIKit codebase."
     years: 2022–23
-    case_study: apple-wallet-provisioning
-    case_study_label: Apple Wallet case study
 
   - title: Senior iOS Developer (Contract)
     company: Babel, Inc.
     summary: "Built two AI consumer apps end to end, iface and m8, with on-device ML and a GCP backend."
     years: 2020–22
-    case_study: on-device-ml-iface
-    case_study_label: On-device ML case study
 
   - title: iOS Developer
     company: RUSH Technologies
     summary: "Re-architected the RUSH loyalty app so one codebase ships as a separately branded app for each merchant."
     years: 2018–22
-    case_study: white-label-loyalty
-    case_study_label: White-label architecture case study
