@@ -1,0 +1,51 @@
+---
+layout: default
+---
+{% assign p = site.data.profile %}
+<section class="hero">
+  <img class="avatar" src="{{ p.avatar | relative_url }}" alt="Portrait of {{ p.name }}" width="168" height="168">
+  <div>
+    <h1>Hi, I'm {{ p.name | split: " " | first }}.</h1>
+    <p class="tagline">{{ p.tagline }}</p>
+    <p class="hero-actions">
+      <a class="button" href="{{ '/case-studies/' | relative_url }}">View case studies</a>
+      <a class="button secondary" href="{{ p.resume | relative_url }}">Resume</a>
+    </p>
+  </div>
+</section>
+
+<section id="case-studies" class="section">
+  {% assign studies = site.case_studies | sort: "order" %}
+  <div class="section-head">
+    <h2>Case studies</h2>
+    {% if studies.size > 3 %}<a href="{{ '/case-studies/' | relative_url }}">See all →</a>{% endif %}
+  </div>
+  <div class="grid">
+    {% for cs in studies limit:3 %}{% include case-study-card.html study=cs %}{% endfor %}
+  </div>
+</section>
+
+<section id="experience" class="section">
+  <h2>Experience</h2>
+  <ul class="xp-list">
+    {% for job in site.data.experience.roles %}
+    <li>
+      <span><strong>{{ job.title }}</strong> <span class="muted">· {{ job.company }}</span></span>
+      <span class="muted">{{ job.years }}</span>
+      {% if job.summary %}<p class="xp-summary">{{ job.summary }}</p>{% endif %}
+      {% if job.case_study %}
+      <a class="xp-cs" href="{{ '/case-studies/' | append: job.case_study | append: '/' | relative_url }}">→ {{ job.case_study_label }}</a>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="xp-more"><a href="{{ p.resume | relative_url }}">Full resume →</a></p>
+</section>
+
+<section id="contact" class="section contact">
+  <h2>Contact</h2>
+  <p>Based in {{ p.location }}. {{ p.availability }} The fastest way to reach me is email.</p>
+  <p class="hero-actions">
+    {% for link in p.links %}<a class="button{% if link.label != 'Email' %} secondary{% endif %}" href="{{ link.url }}">{{ link.label }}</a>{% endfor %}
+  </p>
+</section>
