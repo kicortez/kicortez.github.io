@@ -3,7 +3,7 @@ layout: default
 ---
 {% assign p = site.data.profile %}
 <section class="hero">
-  <img class="avatar" src="{{ p.avatar | relative_url }}" alt="Portrait of {{ p.name }}" width="120" height="120">
+  <img class="avatar" src="{{ p.avatar | relative_url }}" alt="Portrait of {{ p.name }}" width="168" height="168">
   <div>
     <h1>Hi, I'm {{ p.name | split: " " | first }}.</h1>
     <p class="tagline">{{ p.tagline }}</p>
@@ -15,13 +15,13 @@ layout: default
 </section>
 
 <section id="case-studies" class="section">
+  {% assign studies = site.case_studies | sort: "order" %}
   <div class="section-head">
     <h2>Case studies</h2>
-    <a href="{{ '/case-studies/' | relative_url }}">See all →</a>
+    {% if studies.size > 3 %}<a href="{{ '/case-studies/' | relative_url }}">See all →</a>{% endif %}
   </div>
   <div class="grid">
-    {% assign featured = site.case_studies | where: "featured", true | sort: "order" %}
-    {% for cs in featured %}{% include case-study-card.html study=cs %}{% endfor %}
+    {% for cs in studies limit:3 %}{% include case-study-card.html study=cs %}{% endfor %}
   </div>
 </section>
 

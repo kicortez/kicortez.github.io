@@ -104,7 +104,7 @@ main.container { padding-top: 48px; padding-bottom: 64px; }
 
 // Hero
 .hero { display: flex; gap: 32px; align-items: center; padding: 24px 0 48px; }
-.avatar { border-radius: 50%; flex-shrink: 0; }
+.avatar { border-radius: 50%; object-fit: cover; flex-shrink: 0; }
 @media (max-width: 640px) { .hero { flex-direction: column; align-items: flex-start; } }
 
 // Sections
